@@ -1,0 +1,28 @@
+# Waveform
+*.fsdb
+*.vcd
+*.vpd
+novas*
+verdiLog/
+nWaveLog/
+# Simulator
+INCA_libs/
+xcelium.d/
+csrc/
+simv*
+*.daidir
+ucli.key
+work/
+*.log
+*.key
+# Synthesis / APR
+syn/netlist/
+syn/report/
+*.svf
+*.ddc
+alib-52/
+command.log
+default.svf
+# OS / editor
+.DS_Store
+*.swp
