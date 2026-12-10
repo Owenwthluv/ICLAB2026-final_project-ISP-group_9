@@ -28,8 +28,8 @@ module demosaic #(
     output     [10:0]   lb_raddr,
     input      [4*DW-1:0] lb_rdata,
     output reg [10:0]   lb_waddr,
-    output reg [DW-1:0] lb_wdata,
-    output reg [3:0]    lb_wen
+    output reg [4*DW-1:0] lb_wdata,
+    output reg          lb_wen
 );
 
 //------------------------------------------------------------------------------
@@ -85,53 +85,41 @@ always @(posedge clk) begin
     end
 end
 
+
 //------------------------------------------------------------------------------
-// Line buffer SRAM (off-chip, two-port, 1-cycle registered read)
-//   4 lanes, lane L holds the input rows with (row mod 4) == L, so a read of
-//   column c returns rows r-1 .. r-4 (rotated) and only the new pixel is
-//   written: it replaces row r-4 in lane (r mod 4). Write data is 1 pixel.
-//   - lb_rdata must hold mem[in_col] in the cycle where adv = 1. Because the
-//     read is registered, the address of the NEXT column to consume is issued
-//     one cycle ahead: next_col = adv ? in_col + 1 (wrap at img_w) : in_col.
-//     When the stream stalls, the same address is simply read again.
-//   - The write is registered (one cycle after adv), so the read of column
-//     c+1 and the write of column c never hit the same address.
+// Line buffer SRAM (FIFO per column)
+// word = {row r-4, row r-3, row r-2, row r-1}
+// read next column one cycle early, write back {r-3, r-2, r-1, new} registered
 //------------------------------------------------------------------------------
 wire [DW-1:0] pix_in = flush ? {DW{1'b0}} : pixel;
-wire [1:0]    lane   = in_row[1:0];
 
 assign lb_raddr = ~adv        ? in_col :
                   in_last_col ? 11'd0  : in_col + 11'd1;
 
 always @(posedge clk) begin
     if (!s_rst_n) begin
-        lb_wen   <= 4'b1111;
+        lb_wen   <= 1'b1;
         lb_waddr <= 11'd0;
-        lb_wdata <= {DW{1'b0}};
+        lb_wdata <= {4*DW{1'b0}};
     end
     else begin
-        lb_wen <= adv ? ~(4'b0001 << lane) : 4'b1111;
+        lb_wen <= ~adv;
         if (adv) begin
             lb_waddr <= in_col;
-            lb_wdata <= pix_in;
+            lb_wdata <= {lb_rdata[3*DW-1:0], pix_in};
         end
     end
 end
 
-// lanes as array, then un-rotate: row r-k is in lane (r-k) mod 4
-wire [DW-1:0] lb_lane [0:3];
-assign lb_lane[0] = lb_rdata[  DW-1:   0];
-assign lb_lane[1] = lb_rdata[2*DW-1:  DW];
-assign lb_lane[2] = lb_rdata[3*DW-1:2*DW];
-assign lb_lane[3] = lb_rdata[4*DW-1:3*DW];
-
-// column entering the window: index 0 = top (row r-4) ... 4 = bottom (row r)
+//------------------------------------------------------------------------------
+// New window column (0 = row r-4 ... 4 = row r)
+//------------------------------------------------------------------------------
 wire [DW-1:0] new_col [0:4];
 assign new_col[4] = pix_in;
-assign new_col[3] = lb_lane[lane - 2'd1];
-assign new_col[2] = lb_lane[lane - 2'd2];
-assign new_col[1] = lb_lane[lane - 2'd3];
-assign new_col[0] = lb_lane[lane];
+assign new_col[3] = lb_rdata[  DW-1:   0];
+assign new_col[2] = lb_rdata[2*DW-1:  DW];
+assign new_col[1] = lb_rdata[3*DW-1:2*DW];
+assign new_col[0] = lb_rdata[4*DW-1:3*DW];
 
 //------------------------------------------------------------------------------
 // 5x5 window: win[k*5+j], k = row (0 top), j = column (0 left, 4 newest)

@@ -2,23 +2,6 @@
 // cfg_regs.v  --  Configuration register file (valid/ready write port)
 //------------------------------------------------------------------------------
 // Group 9 ISP, EE4292 IC Lab Fall 2026
-//
-// A write happens on a rising clock edge when cfg_valid && cfg_ready.
-// cfg_ready is driven by the top level (high only while the ISP is idle).
-//
-// Address map (10-bit word address, 32-bit data).  ** DRAFT, see docs **
-//   0x000-0x003  BLC black level R, Gr, Gb, B      [11:0]
-//   0x004        BLC digital gain                   [15:0]  (format TBD)
-//   0x010-0x01F  Bilateral spatial weights          (reserved, TODO)
-//   0x020-0x03F  Bilateral range-weight LUT         (reserved, TODO)
-//   0x040        AWB control: bit0 = auto (1) / manual (0)
-//   0x041-0x043  AWB manual gain R, G, B            [15:0]  (format TBD)
-//   0x044-0x045  AWB stat thresholds low, high      [11:0]
-//   0x050-0x058  CCM c00, c01, c02, c10 ... c22     [15:0] signed (format TBD)
-//   0x100-0x140  Gamma LUT R (65 points)            (reserved, TODO)
-//   0x180-0x1C0  Gamma LUT G (65 points)            (reserved, TODO)
-//   0x200-0x240  Gamma LUT B (65 points)            (reserved, TODO)
-// Writes to reserved addresses are accepted and ignored for now.
 //==============================================================================
 module cfg_regs (
     input              clk,

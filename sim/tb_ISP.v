@@ -47,9 +47,8 @@ wire [23:0] sram_out_wdata;
 wire [20:0] sram_in_addr, sram_out_addr;
 wire        sram_out_wen;
 wire [10:0] lb0_ra, lb0_wa, lb1_ra, lb1_wa;
-wire [47:0] lb0_q, lb1_q;
-wire [11:0] lb0_d, lb1_d;
-wire [3:0]  lb0_wen, lb1_wen;
+wire [47:0] lb0_q, lb1_q, lb0_d, lb1_d;
+wire        lb0_wen, lb1_wen;
 
 always #(CYC/2) clk = ~clk;
 
@@ -72,10 +71,10 @@ sram_model #(.DATA_W(12), .ADDR_W(21), .DEPTH(N)) u_in_sram (
 );
 
 // Off-chip line buffer SRAMs (two-port), one per window stage
-sram_2p_model #(.LANE_W(12), .LANES(4), .ADDR_W(11), .DEPTH(1920)) u_lb0_sram (
+sram_2p_model #(.DATA_W(48), .ADDR_W(11), .DEPTH(1920)) u_lb0_sram (
     .CLK(clk), .AA(lb0_ra), .QA(lb0_q), .WENB(lb0_wen), .AB(lb0_wa), .DB(lb0_d)
 );
-sram_2p_model #(.LANE_W(12), .LANES(4), .ADDR_W(11), .DEPTH(1920)) u_lb1_sram (
+sram_2p_model #(.DATA_W(48), .ADDR_W(11), .DEPTH(1920)) u_lb1_sram (
     .CLK(clk), .AA(lb1_ra), .QA(lb1_q), .WENB(lb1_wen), .AB(lb1_wa), .DB(lb1_d)
 );
 

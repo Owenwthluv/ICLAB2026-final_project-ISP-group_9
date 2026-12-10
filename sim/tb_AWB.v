@@ -6,10 +6,9 @@ reg rst_n=0;
 reg [11:0] r_in=0,g_in=0,b_in=0;
 reg in_valid=0,in_sof=0,out_ready=0;
 reg [2:0] img_size=0;
-reg [20:0] img_pixels=21'd65536;
 wire in_ready,out_valid,out_sof;
 wire [11:0] r_out,g_out,b_out;
-AWB dut (.clk(clk),.rst_n(rst_n),.r_in(r_in),.g_in(g_in),.b_in(b_in),.in_valid(in_valid),.in_ready(in_ready),.in_sof(in_sof),.img_pixels(img_pixels),.r_out(r_out),.g_out(g_out),.b_out(b_out),.out_valid(out_valid),.out_ready(out_ready),.out_sof(out_sof));
+AWB dut (.clk(clk),.rst_n(rst_n),.r_in(r_in),.g_in(g_in),.b_in(b_in),.in_valid(in_valid),.in_ready(in_ready),.in_sof(in_sof),.img_size(img_size),.r_out(r_out),.g_out(g_out),.b_out(b_out),.out_valid(out_valid),.out_ready(out_ready),.out_sof(out_sof));
 integer errors=0, total=0, frames=0, sent=0, received=0;
 integer seed=12345;
 reg [36:0] expected [0:2073599];
@@ -64,7 +63,6 @@ task run_frame;
  begin
   @(negedge clk); img_size=size_code; random_ready=stalls!=0;
   case(size_code) 0:n=65536;1:n=262144;2:n=307200;3:n=921600;4:n=2073600;endcase
-  img_pixels=n;
   sent=0;received=0;sr=0;sg=0;sb=0;old_errors=errors;
   for(i=0;i<n;i=i+1) begin
    case(mode)

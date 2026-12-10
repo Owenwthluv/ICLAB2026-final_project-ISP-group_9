@@ -22,20 +22,19 @@ module bilateral (
     // stream out
     output reg          out_valid,
     output reg [11:0]   out_data,
-    // off-chip line buffer SRAM (two-port 1R1W, 1920 x 4 lanes x 12b, per-lane
-    // write enable), same scheme as demosaic.v.
-    // Not used by the stub: read parked at 0, never written.
+    // off-chip line buffer SRAM (two-port 1R1W, 1920 x 48b), same scheme as
+    // demosaic.v. Not used by the stub: read parked at 0, never written.
     output     [10:0]   lb_raddr,
     input      [47:0]   lb_rdata,
     output     [10:0]   lb_waddr,
-    output     [11:0]   lb_wdata,
-    output     [3:0]    lb_wen
+    output     [47:0]   lb_wdata,
+    output              lb_wen
 );
 
 assign lb_raddr = 11'd0;
 assign lb_waddr = 11'd0;
-assign lb_wdata = 12'd0;
-assign lb_wen   = 4'b1111;
+assign lb_wdata = 48'd0;
+assign lb_wen   = 1'b1;
 
 wire [11:0] nxt = in_data;
 

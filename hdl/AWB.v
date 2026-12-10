@@ -9,7 +9,7 @@ module AWB (
     input  wire        in_valid,
     output wire        in_ready,
     input  wire        in_sof,
-    input  wire [20:0] img_pixels,   // pixels per frame (img_w * img_h), held during the frame
+    input  wire [2:0]  img_size,
 
     // Output Interface
     output reg  [11:0] r_out,
@@ -84,10 +84,19 @@ assign in_ready = pipe_en && (state == COLLECT);
 assign pixel_accept = in_valid && in_ready;
 
 //==================================================
-// Frame Size
+// Image Size Decoder
 //==================================================
 
-always @(*) pixel_num = img_pixels;
+always @(*) begin
+    case (img_size)
+        3'b000: pixel_num = 21'd65536;
+        3'b001: pixel_num = 21'd262144;
+        3'b010: pixel_num = 21'd307200;
+        3'b011: pixel_num = 21'd921600;
+        3'b100: pixel_num = 21'd2073600;
+        default: pixel_num = 21'd0;
+    endcase
+end
 
 //==================================================
 // Pixel Counter

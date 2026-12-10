@@ -20,10 +20,10 @@ Port names follow the user manual (ver2). Status: rough version, updated 2026-12
 | | out | `sram_out_addr` | 21 | Output SRAM write address (raster index) |
 | | out | `sram_out_wen` | 1 | Output SRAM write enable, active low |
 | Line SRAM 0 (bilateral) | out | `sram_lb0_raddr` | 11 | Read address (column), read every cycle |
-| | in | `sram_lb0_rdata` | 48 | 4 lanes x 12 bit, 1 cycle after `raddr` |
+| | in | `sram_lb0_rdata` | 48 | `{r-4, r-3, r-2, r-1}` 12 bit each, 1 cycle after `raddr` |
 | | out | `sram_lb0_waddr` | 11 | Write address (column) |
-| | out | `sram_lb0_wdata` | 12 | Write pixel (to every enabled lane) |
-| | out | `sram_lb0_wen` | 4 | Per-lane write enable, active low |
+| | out | `sram_lb0_wdata` | 48 | `{r-3, r-2, r-1, new pixel}` (column shifted up by one row) |
+| | out | `sram_lb0_wen` | 1 | Write enable, active low |
 | Line SRAM 1 (demosaic) | | `sram_lb1_*` | | Same as line SRAM 0 |
 | Config | in | `cfg_valid` | 1 | Configuration write request |
 | | out | `cfg_ready` | 1 | High while idle (`busy = 0`) |
@@ -76,14 +76,14 @@ output out_valid, out_data  // registered outputs
 
 No SRAM macro is available, and 4 lines x 1920 x 12 bit as flip-flops would be about 92k FFs per window stage, so the line buffers are outside the chip (modeled in the testbench by `sim/sram_2p_model.v`). One SRAM per 5x5 window stage: `lb0` = bilateral (stub for now: read parked at 0, never written), `lb1` = demosaic.
 
-SRAM type: two-port (1 read port + 1 write port), 1920 words x 48 bit = 4 lanes x 12 bit, per-lane write enable. About 11.5 KB each.
+SRAM type: two-port (1 read port + 1 write port), 1920 words x 48 bit, one write enable. About 11.5 KB each.
 
-- **Lanes.** Lane `L` holds the input rows with `row mod 4 = L`. A read of column `c` returns rows r-1 .. r-4 of that column; the stage un-rotates them. Only the new pixel of row r is written, into lane `r mod 4` (it replaces row r-4, which was just read). So write data is 12 bit, not 48.
+- **FIFO per column.** The word of column `c` holds rows r-1 .. r-4 of that column, `{r-4, r-3, r-2, r-1}`, newest in the low 12 bits. When the stage consumes column `c` of row r, it writes back `{r-3, r-2, r-1, pixel r}`: the oldest row drops out and the new pixel enters at the bottom. No rotation mux, but the write is the whole 48-bit word (chosen by Owen 2026-12-10).
 - **Read.** Synchronous: `rdata` = `mem[raddr]` of the previous rising edge. The stage reads every cycle; it drives the address of the column it will consume next (`col + 1`, wrapping at `img_w`, or the same column again if the stream stalls). `img_w` is a run-time value, depth is always 1920.
-- **Write.** Registered: address, data and `wen` change one cycle after the column was consumed. The read and the write in one cycle are never the same address (write is one column behind).
-- **Throughput.** 1 read + 1 lane write per cycle, so the stage still takes 1 pixel/cycle. Latency of the stage does not change.
+- **Write.** Registered: `waddr`, `wdata` and `wen` are captured together in the cycle the column is consumed (the `rdata` of that same column), and reach the SRAM one cycle later. The read and the write in one cycle are never the same address (write is one column behind).
+- **Throughput.** 1 read + 1 write per cycle, so the stage still takes 1 pixel/cycle. Latency of the stage does not change.
 - **Content between frames.** Not cleared. Rows that are not yet written in a frame are never used (mirror padding at the top border).
-- **Pins.** 11 + 48 + 11 + 12 + 4 = 86 per SRAM, 172 for both (the rest of the top has 134).
+- **Pins.** 11 + 48 + 11 + 48 + 1 = 119 per SRAM, 238 for both (the rest of the top has 134).
 - **Not allowed:** a single-port SRAM (needs a read and a write every cycle).
 
 ## 4. Image size codes (provisional, agreed 2026-12-07)
@@ -124,8 +124,9 @@ RTL constraints: 5 <= W <= 1920, H >= 5, even sizes keep the RGGB phase.
 ```
 cd sim
 python3 gen_pattern.py --w 64 --h 64 --out pat
-# demosaic unit test (bit exact vs. Python MHC model), GAPS = random input gaps
-iverilog -g2005 -DGAPS -DW=64 -DH=64 -o tb_dm tb_demosaic.v ../hdl/demosaic.v sram_2p_model.v && vvp tb_dm
+# demosaic unit test (bit exact vs. MHC reference inside the testbench)
+# self-checking, random + corner patterns, preset sizes; FULL_SIZE_TEST=1 adds 720p and 1080p
+iverilog -g2005 -Ptb_demosaic.FULL_SIZE_TEST=0 -o tb_dm tb_demosaic.v ../hdl/demosaic.v sram_2p_model.v && vvp tb_dm
 # full top + behavioral SRAMs (size code 0 = 64x64)
 iverilog -g2005 -DWC=0 -DHC=0 -DW=64 -DH=64 -o tb_isp tb_ISP.v sram_model.v sram_2p_model.v ../hdl/*.v && vvp tb_isp
 ```
@@ -137,5 +138,6 @@ With VCS: `vcs -full64 -R +v2k +define+WC=0+HC=0+W=64+H=64 tb_ISP.v sram_model.v
 - Fixed-point formats of BLC gain, AWB gains, CCM coefficients.
 - Implement BLC, bilateral, AWB (frame update), CCM, gamma; LUT storage in `cfg_regs.v`.
 - Line buffers: done (off-chip two-port SRAM, 3a). `hdl/line_buffer.v` is no longer used by `demosaic.v`.
-- Bilateral: use the `lb0` port with the same lane scheme as `demosaic.v`.
+- Bilateral: use the `lb0` port with the same FIFO scheme as `demosaic.v`.
+- `golden_isp.hex` from `gen_pattern.py` still models the old stub pipeline, so `tb_ISP` reports mismatches now that AWB/CCM/GAMMA are real; the Python model needs the new stages.
 - `demosaic.v` does the MHC kernels in one cycle; add a pipeline stage if 200 MHz timing fails.

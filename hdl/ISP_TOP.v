@@ -28,14 +28,14 @@ module ISP (
     output     [10:0] sram_lb0_raddr,
     input      [47:0] sram_lb0_rdata,
     output     [10:0] sram_lb0_waddr,
-    output     [11:0] sram_lb0_wdata,
-    output     [3:0]  sram_lb0_wen,
+    output     [47:0] sram_lb0_wdata,
+    output            sram_lb0_wen,
     // line buffer SRAM: demosaic
     output     [10:0] sram_lb1_raddr,
     input      [47:0] sram_lb1_rdata,
     output     [10:0] sram_lb1_waddr,
-    output     [11:0] sram_lb1_wdata,
-    output     [3:0]  sram_lb1_wen,
+    output     [47:0] sram_lb1_wdata,
+    output            sram_lb1_wen,
 
     // configuration
     input             cfg_valid,
@@ -213,12 +213,25 @@ always @(posedge clk) begin
 end
 wire dm_sof = dm_valid & dm_first;
 
+// AWB size code
+reg [2:0] awb_size;
+always @(*) begin
+    case ({img_w, img_h})
+        {11'd256,  11'd256 }: awb_size = 3'd0;
+        {11'd512,  11'd512 }: awb_size = 3'd1;
+        {11'd640,  11'd480 }: awb_size = 3'd2;
+        {11'd1280, 11'd720 }: awb_size = 3'd3;
+        {11'd1920, 11'd1080}: awb_size = 3'd4;
+        default:              awb_size = 3'd7;
+    endcase
+end
+
 // AWB
 AWB u_awb (
     .clk         (clk),        .rst_n     (s_rst_n),
     .r_in        (dm_r),       .g_in      (dm_g),       .b_in      (dm_b),
     .in_valid    (dm_valid),   .in_ready  (),
-    .in_sof      (dm_sof),     .img_pixels(total_px),
+    .in_sof      (dm_sof),     .img_size  (awb_size),
     .r_out       (awb_r),      .g_out     (awb_g),      .b_out     (awb_b),
     .out_valid   (awb_valid),  .out_ready (1'b1),       .out_sof   ()
 );
