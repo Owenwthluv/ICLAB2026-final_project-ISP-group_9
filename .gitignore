@@ -26,3 +26,8 @@ default.svf
 # OS / editor
 .DS_Store
 *.swp
+# Generated simulation data
+sim/pat*/
+sim/out_rgb.hex
+sim/tb_dm
+sim/tb_isp
