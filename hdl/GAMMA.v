@@ -22,7 +22,7 @@ module GAMMA (
     reg [5:0] offset_r_s1;
     reg [15:0] product_r;
     wire [17:0] sum_r;
-    Gamma_LUT u_lut_r (.index(r_in[11:6]), .y0(y0_r), .delta_y(delta_y_r));
+    GAMMA_LUT u_lut_r (.index(r_in[11:6]), .y0(y0_r), .delta_y(delta_y_r));
     assign sum_r = {y0_r_s2, 6'b0} + {2'b0, product_r} + 18'd512;
 
     wire [11:0] y0_g;
@@ -32,7 +32,7 @@ module GAMMA (
     reg [5:0] offset_g_s1;
     reg [15:0] product_g;
     wire [17:0] sum_g;
-    Gamma_LUT u_lut_g (.index(g_in[11:6]), .y0(y0_g), .delta_y(delta_y_g));
+    GAMMA_LUT u_lut_g (.index(g_in[11:6]), .y0(y0_g), .delta_y(delta_y_g));
     assign sum_g = {y0_g_s2, 6'b0} + {2'b0, product_g} + 18'd512;
 
     wire [11:0] y0_b;
@@ -42,7 +42,7 @@ module GAMMA (
     reg [5:0] offset_b_s1;
     reg [15:0] product_b;
     wire [17:0] sum_b;
-    Gamma_LUT u_lut_b (.index(b_in[11:6]), .y0(y0_b), .delta_y(delta_y_b));
+    GAMMA_LUT u_lut_b (.index(b_in[11:6]), .y0(y0_b), .delta_y(delta_y_b));
     assign sum_b = {y0_b_s2, 6'b0} + {2'b0, product_b} + 18'd512;
 
     // Valid and SOF pipeline

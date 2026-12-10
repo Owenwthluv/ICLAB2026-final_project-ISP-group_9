@@ -1,12 +1,12 @@
 `timescale 1ns/1ps
-module tb_Gamma;
+module tb_GAMMA;
     reg clk = 0;
     always #2.5 clk = ~clk;
     reg rst_n = 0, in_valid = 0, in_sof = 0, out_ready = 0;
     reg [11:0] r_in = 0, g_in = 0, b_in = 0;
     wire in_ready, out_valid, out_sof;
     wire [7:0] r_out, g_out, b_out;
-    Gamma dut (.clk(clk), .rst_n(rst_n), .in_valid(in_valid),
+    GAMMA dut (.clk(clk), .rst_n(rst_n), .in_valid(in_valid),
         .in_ready(in_ready), .in_sof(in_sof), .r_in(r_in),
         .g_in(g_in), .b_in(b_in), .out_valid(out_valid),
         .out_ready(out_ready), .out_sof(out_sof),
