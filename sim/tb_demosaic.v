@@ -9,8 +9,11 @@ localparam MAXN = 1920*1080;
 parameter  FULL_SIZE_TEST = 1;
 
 reg         clk = 0, s_rst_n = 0;
-reg  [10:0] img_w = 11'd64, img_h = 11'd64;
+reg  [2:0]  img_size = 3'd0;
 reg         in_valid = 0;
+wire        in_ready;
+reg         out_ready = 1;
+reg         bp_en = 0;
 reg  [11:0] pixel = 0;
 wire        out_valid;
 wire [11:0] r_px, g_px, b_px;
@@ -23,11 +26,15 @@ always #(CYC/2) clk = ~clk;
 // DUT
 demosaic #(.MAX_W(1920)) dut (
     .clk(clk), .s_rst_n(s_rst_n),
-    .img_w(img_w), .img_h(img_h),
-    .in_valid(in_valid), .pixel(pixel),
-    .out_valid(out_valid), .R_pixel(r_px), .G_pixel(g_px), .B_pixel(b_px),
-    .lb_raddr(lb_ra), .lb_rdata(lb_q), .lb_waddr(lb_wa), .lb_wdata(lb_d), .lb_wen(lb_wen)
+    .img_size(img_size),
+    .in_valid(in_valid), .in_ready(in_ready), .pixel(pixel),
+    .lb_raddr(lb_ra), .lb_waddr(lb_wa), .lb_wdata(lb_d), .lb_wen(lb_wen), .lb_rdata(lb_q),
+    .out_ready(out_ready), .out_valid(out_valid),
+    .R_pixel(r_px), .G_pixel(g_px), .B_pixel(b_px)
 );
+
+// Output backpressure
+always @(posedge clk) out_ready <= bp_en ? (($random(seed) & 3) != 0) : 1'b1;
 
 // Line buffer SRAM
 sram_2p_model #(.DATA_W(48), .ADDR_W(11), .DEPTH(1920)) u_lb (
@@ -123,7 +130,7 @@ endtask
 
 // Output checker
 always @(posedge clk) begin
-    if (s_rst_n && out_valid) begin
+    if (s_rst_n && out_valid && out_ready) begin
         if (n_out >= N) begin
             errors = errors + 1;
             if (errors <= 10) $display("FAIL extra output in frame %0d", frames);
@@ -141,9 +148,16 @@ end
 
 // One frame
 task run_frame;
-    input integer w, h, mode, gap;
-    integer i, wait_cyc;
+    input integer code, mode, gap, bp;
+    integer i, wait_cyc, w, h;
     begin
+        case (code)
+            0: begin w = 256;  h = 256;  end
+            1: begin w = 512;  h = 512;  end
+            2: begin w = 640;  h = 480;  end
+            3: begin w = 1280; h = 720;  end
+            default: begin w = 1920; h = 1080; end
+        endcase
         W = w; H = h; N = w * h;
         frames = frames + 1;
         build_input(mode);
@@ -151,7 +165,7 @@ task run_frame;
         n_out = 0; f_err = 0;
         @(negedge clk);
         s_rst_n = 0;
-        img_w = w; img_h = h;
+        img_size = code; bp_en = bp;
         repeat (3) @(negedge clk);
         s_rst_n = 1;
         repeat (5) @(negedge clk);
@@ -163,11 +177,16 @@ task run_frame;
             end
             in_valid = 1;
             pixel    = bay[i];
+            #(CYC/4);
+            while (!in_ready) begin
+                @(negedge clk);
+                #(CYC/4);
+            end
             @(negedge clk);
         end
         in_valid = 0;
         wait_cyc = 0;
-        while (n_out < N && wait_cyc < 4*w + 100) begin
+        while (n_out < N && wait_cyc < 20*w + 100) begin
             @(negedge clk);
             wait_cyc = wait_cyc + 1;
         end
@@ -177,26 +196,24 @@ task run_frame;
             $display("FAIL frame %0d: %0d outputs, expected %0d", frames, n_out, N);
         end
         total = total + N;
-        $display("Frame %0d %0dx%0d mode=%0d gaps=%0d errors=%0d", frames, w, h, mode, gap, f_err);
+        $display("Frame %0d %0dx%0d mode=%0d gaps=%0d bp=%0d errors=%0d", frames, w, h, mode, gap, bp, f_err);
     end
 endtask
 
 // Test sequence
 initial begin
-    run_frame(64, 64, 0, 0);
-    run_frame(64, 64, 1, 1);
-    run_frame(64, 64, 2, 0);
-    run_frame(64, 64, 3, 1);
-    run_frame(64, 64, 4, 0);
-    run_frame(64, 64, 5, 1);
-    run_frame(64, 64, 6, 0);
-    run_frame(128, 128, 0, 1);
-    run_frame(256, 256, 0, 0);
-    run_frame(512, 512, 0, 1);
-    run_frame(640, 480, 6, 0);
+    run_frame(0, 0, 0, 0);
+    run_frame(0, 1, 1, 1);
+    run_frame(0, 2, 0, 1);
+    run_frame(0, 3, 1, 0);
+    run_frame(0, 4, 1, 1);
+    run_frame(0, 5, 0, 1);
+    run_frame(0, 6, 1, 1);
+    run_frame(1, 0, 1, 1);
+    run_frame(2, 6, 0, 1);
     if (FULL_SIZE_TEST) begin
-        run_frame(1280, 720, 0, 1);
-        run_frame(1920, 1080, 0, 1);
+        run_frame(3, 0, 1, 1);
+        run_frame(4, 0, 1, 1);
     end
     $display("Frames=%0d Pixels checked=%0d input gaps=%0d Errors=%0d", frames, total, gaps, errors);
     if (errors == 0) $display("ALL TESTS PASSED");
@@ -205,7 +222,7 @@ initial begin
 end
 
 initial begin
-    #2000000000;
+    #20000000000;
     $display("FAIL global timeout");
     $finish;
 end

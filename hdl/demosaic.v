@@ -1,7 +1,3 @@
-//==============================================================================
-// demosaic.v  --  Malvar-He-Cutler (MHC) high-quality linear demosaicing
-//------------------------------------------------------------------------------
-//==============================================================================
 module demosaic #(
     parameter MAX_W = 1920,
     parameter DW    = 12
@@ -10,153 +6,189 @@ module demosaic #(
     input               clk,
     input               s_rst_n,
 
-    // image size (held during the frame)
-    input      [10:0]   img_w,
-    input      [10:0]   img_h,
+    // frame control
+    input      [2:0]    img_size,
 
-    // input port (Bayer)
+    // previous stage streaming pixel interface
     input               in_valid,
+    output reg          in_ready,
     input      [DW-1:0] pixel,
 
-    // output port (RGB)
+    // line buffer interface
+    output reg [10:0]   lb_raddr,
+    output reg [10:0]   lb_waddr,
+    output reg [47:0]   lb_wdata,
+    output reg          lb_wen,
+    input      [47:0]   lb_rdata,
+
+    // next stage streaming pixel interface
+    input               out_ready,
     output reg          out_valid,
     output reg [DW-1:0] R_pixel,
     output reg [DW-1:0] G_pixel,
-    output reg [DW-1:0] B_pixel,
-
-    // off-chip line buffer SRAM (two-port 1R1W, MAX_W x 4*DW)
-    output     [10:0]   lb_raddr,
-    input      [4*DW-1:0] lb_rdata,
-    output reg [10:0]   lb_waddr,
-    output reg [4*DW-1:0] lb_wdata,
-    output reg          lb_wen
+    output reg [DW-1:0] B_pixel
 );
+integer i;
+localparam IDLE = 2'd0, LOAD = 2'd1, DEMOSAIC = 2'd2;
 
-//------------------------------------------------------------------------------
-// Control: input position counters, flush, centre position counters
-//------------------------------------------------------------------------------
-reg         started;
-reg         finished;
-reg  [10:0] in_row, in_col;
-reg  [10:0] c_row,  c_col;
-reg         c_en;
+// image size decoding
+wire [10:0] img_h, img_w;
 
-wire flush = (in_row >= img_h);
-wire adv   = ~finished & (in_valid | (started & flush));
+img_size_dec U_img_dec(.img_code(img_size), .height(img_h), .width(img_w));
 
-wire in_last_col = (in_col == img_w - 11'd1);
-wire c_last_col  = (c_col  == img_w - 11'd1);
-wire c_last_row  = (c_row  == img_h - 11'd1);
+// window valid / position
+reg        win_valid;
+reg [10:0] win_row, win_col;
 
-// the window produced by this advance has a valid centre
-wire c_hit  = c_en | ((in_row == 11'd2) & (in_col == 11'd2));
-wire c_last = c_hit & c_last_row & c_last_col;
+// counter signal
+reg [10:0] col_cnt, row_cnt;
+reg [10:0] cen_col, cen_row;
 
+// state register && state control signal
+reg [1:0] state, nxt_state;
+reg loading;
+reg adv;
+reg cen_enable;
+
+wire col_last   = (col_cnt == img_w - 11'd1);
+wire data_ready = (row_cnt == 11'd2) && (col_cnt == 11'd1);
+wire finished   = (cen_col == img_w - 11'd1) && (cen_row == img_h - 11'd1);
+
+// stall
+wire stall = (loading && !in_valid) || !out_ready;
+
+// input wiring
+wire [DW-1:0]       pix_in   = loading ? pixel : {DW{1'b0}};
+wire [DW*5 - 1 : 0] data_org = {lb_rdata[DW*4 - 1 : 0], pix_in};
+
+// 5x5 window
+reg [DW*5 - 1 : 0] window [0:4];
+
+// state flow
 always @(posedge clk) begin
-    if (!s_rst_n) begin
-        started  <= 1'b0;
-        finished <= 1'b0;
-        in_row   <= 11'd0;  in_col <= 11'd0;
-        c_row    <= 11'd0;  c_col  <= 11'd0;
-        c_en     <= 1'b0;
+    if (!s_rst_n) state <= IDLE;
+    else          state <= nxt_state;
+end
+
+always @(*) begin
+    case (state)
+        IDLE:     nxt_state = in_valid            ? LOAD     : IDLE;
+        LOAD:     nxt_state = (data_ready && adv) ? DEMOSAIC : LOAD;
+        DEMOSAIC: nxt_state = (finished && adv)   ? IDLE     : DEMOSAIC;
+        default:  nxt_state = IDLE;
+    endcase
+end
+
+// controller
+always @(*) begin
+    adv        = 1'b0;
+    cen_enable = 1'b0;
+    in_ready   = 1'b0;
+    loading    = 1'b0;
+    case (state)
+        LOAD: begin
+            loading    = 1'b1;
+            adv        = in_valid;
+            in_ready   = 1'b1;
+        end
+        DEMOSAIC: begin
+            loading    = (row_cnt < img_h);
+            adv        = !stall;
+            cen_enable = !stall;
+            in_ready   = loading && out_ready;
+        end
+        default: begin
+            adv        = 1'b0;
+        end
+    endcase
+end
+
+// counter updating
+always @(posedge clk) begin
+    if (!s_rst_n || state == IDLE) begin
+        row_cnt <= 11'd0;
+        col_cnt <= 11'd0;
+        cen_col <= 11'd0;
+        cen_row <= 11'd0;
     end
     else if (adv) begin
-        started <= 1'b1;
-        // input position
-        if (in_last_col) begin
-            in_col <= 11'd0;
-            in_row <= in_row + 11'd1;
+        if (col_last) begin
+            col_cnt <= 11'd0;
+            row_cnt <= row_cnt + 11'd1;
         end
-        else begin
-            in_col <= in_col + 11'd1;
-        end
-        // centre position
-        if (c_hit) begin
-            c_en <= 1'b1;
-            if (c_last_col) begin
-                c_col <= 11'd0;
-                c_row <= c_row + 11'd1;
+        else col_cnt <= col_cnt + 11'd1;
+
+        if (cen_enable) begin
+            if (cen_col == img_w - 11'd1) begin
+                cen_col <= 11'd0;
+                cen_row <= cen_row + 11'd1;
             end
-            else begin
-                c_col <= c_col + 11'd1;
-            end
+            else cen_col <= cen_col + 11'd1;
         end
-        if (c_last) finished <= 1'b1;
     end
 end
 
+// SRAM read address
+always @(*) begin
+    if (state == IDLE) lb_raddr = 11'd0;
+    else if (!adv)     lb_raddr = col_cnt;
+    else if (col_last) lb_raddr = 11'd0;
+    else               lb_raddr = col_cnt + 11'd1;
+end
 
-//------------------------------------------------------------------------------
-// Line buffer SRAM (FIFO per column)
-// word = {row r-4, row r-3, row r-2, row r-1}
-// read next column one cycle early, write back {r-3, r-2, r-1, new} registered
-//------------------------------------------------------------------------------
-wire [DW-1:0] pix_in = flush ? {DW{1'b0}} : pixel;
-
-assign lb_raddr = ~adv        ? in_col :
-                  in_last_col ? 11'd0  : in_col + 11'd1;
-
+// SRAM write
 always @(posedge clk) begin
     if (!s_rst_n) begin
         lb_wen   <= 1'b1;
         lb_waddr <= 11'd0;
-        lb_wdata <= {4*DW{1'b0}};
+        lb_wdata <= 48'd0;
     end
     else begin
-        lb_wen <= ~adv;
+        lb_wen <= !adv;
         if (adv) begin
-            lb_waddr <= in_col;
-            lb_wdata <= {lb_rdata[3*DW-1:0], pix_in};
+            lb_waddr <= col_cnt;
+            lb_wdata <= data_org[DW*4 - 1 : 0];
         end
     end
 end
 
-//------------------------------------------------------------------------------
-// New window column (0 = row r-4 ... 4 = row r)
-//------------------------------------------------------------------------------
-wire [DW-1:0] new_col [0:4];
-assign new_col[4] = pix_in;
-assign new_col[3] = lb_rdata[  DW-1:   0];
-assign new_col[2] = lb_rdata[2*DW-1:  DW];
-assign new_col[1] = lb_rdata[3*DW-1:2*DW];
-assign new_col[0] = lb_rdata[4*DW-1:3*DW];
-
-//------------------------------------------------------------------------------
-// 5x5 window: win[k*5+j], k = row (0 top), j = column (0 left, 4 newest)
-//------------------------------------------------------------------------------
-reg  [DW-1:0] win [0:24];
-reg           win_valid;
-reg  [10:0]   win_row, win_col;
-integer k, j;
-
+// window loading
 always @(posedge clk) begin
-    if (adv) begin
-        for (k = 0; k < 5; k = k + 1) begin
-            for (j = 0; j < 4; j = j + 1)
-                win[k*5+j] <= win[k*5+j+1];
-            win[k*5+4] <= new_col[k];
-        end
+    if (!s_rst_n) begin
+        for (i = 0; i < 5; i = i + 1) window[i] <= {DW*5{1'b0}};
+    end
+    else if (adv) begin
+        for (i = 0; i < 4; i = i + 1) window[i] <= window[i+1];
+        window[4] <= data_org;
     end
 end
 
+// window position
 always @(posedge clk) begin
     if (!s_rst_n) begin
         win_valid <= 1'b0;
         win_row   <= 11'd0;
         win_col   <= 11'd0;
     end
-    else begin
-        win_valid <= adv & c_hit;
-        if (adv & c_hit) begin
-            win_row <= c_row;
-            win_col <= c_col;
+    else if (out_ready) begin
+        win_valid <= cen_enable;
+        if (cen_enable) begin
+            win_row <= cen_row;
+            win_col <= cen_col;
         end
     end
 end
 
-//------------------------------------------------------------------------------
-// Mirror padding: choose which window row/column each tap really uses
-//------------------------------------------------------------------------------
+// window taps: pick(row k, col j), k = 0 top, j = 0 left
+function [DW-1:0] pick;
+    input [DW*5-1:0] col_word;
+    input [2:0]      k;
+    begin
+        pick = col_word[(4-k)*DW +: DW];
+    end
+endfunction
+
+// mirror padding
 wire top0 = (win_row == 11'd0);
 wire top1 = (win_row == 11'd1);
 wire bot0 = (win_row == img_h - 11'd1);
@@ -166,35 +198,31 @@ wire lft1 = (win_col == 11'd1);
 wire rgt0 = (win_col == img_w - 11'd1);
 wire rgt1 = (win_col == img_w - 11'd2);
 
-// row index for offsets -2, -1, +1, +2
 wire [2:0] rm2 = top0 ? 3'd4 : (top1 ? 3'd2 : 3'd0);
 wire [2:0] rm1 = top0 ? 3'd3 : 3'd1;
 wire [2:0] rp1 = bot0 ? 3'd1 : 3'd3;
 wire [2:0] rp2 = bot0 ? 3'd0 : (bot1 ? 3'd2 : 3'd4);
-// column index for offsets -2, -1, +1, +2
 wire [2:0] cm2 = lft0 ? 3'd4 : (lft1 ? 3'd2 : 3'd0);
 wire [2:0] cm1 = lft0 ? 3'd3 : 3'd1;
 wire [2:0] cp1 = rgt0 ? 3'd1 : 3'd3;
 wire [2:0] cp2 = rgt0 ? 3'd0 : (rgt1 ? 3'd2 : 3'd4);
 
-// the 13 taps used by the MHC kernels
-wire [DW-1:0] tC  = win[2*5+2];
-wire [DW-1:0] tN  = win[rm1*5+2];
-wire [DW-1:0] tS  = win[rp1*5+2];
-wire [DW-1:0] tW  = win[2*5+cm1];
-wire [DW-1:0] tE  = win[2*5+cp1];
-wire [DW-1:0] tN2 = win[rm2*5+2];
-wire [DW-1:0] tS2 = win[rp2*5+2];
-wire [DW-1:0] tW2 = win[2*5+cm2];
-wire [DW-1:0] tE2 = win[2*5+cp2];
-wire [DW-1:0] tNW = win[rm1*5+cm1];
-wire [DW-1:0] tNE = win[rm1*5+cp1];
-wire [DW-1:0] tSW = win[rp1*5+cm1];
-wire [DW-1:0] tSE = win[rp1*5+cp1];
+// MHC taps
+wire [DW-1:0] tC  = pick(window[2],   3'd2);
+wire [DW-1:0] tN  = pick(window[2],   rm1);
+wire [DW-1:0] tS  = pick(window[2],   rp1);
+wire [DW-1:0] tW  = pick(window[cm1], 3'd2);
+wire [DW-1:0] tE  = pick(window[cp1], 3'd2);
+wire [DW-1:0] tN2 = pick(window[2],   rm2);
+wire [DW-1:0] tS2 = pick(window[2],   rp2);
+wire [DW-1:0] tW2 = pick(window[cm2], 3'd2);
+wire [DW-1:0] tE2 = pick(window[cp2], 3'd2);
+wire [DW-1:0] tNW = pick(window[cm1], rm1);
+wire [DW-1:0] tNE = pick(window[cp1], rm1);
+wire [DW-1:0] tSW = pick(window[cm1], rp1);
+wire [DW-1:0] tSE = pick(window[cp1], rp1);
 
-//------------------------------------------------------------------------------
-// MHC kernels (signed, 20 bit is enough: max |x| < 2^17)
-//------------------------------------------------------------------------------
+// MHC kernels
 wire signed [19:0] C   = {8'd0, tC};
 wire signed [19:0] NS1 = {8'd0, tN}  + {8'd0, tS};
 wire signed [19:0] WE1 = {8'd0, tW}  + {8'd0, tE};
@@ -210,6 +238,7 @@ wire signed [19:0] k_col  = (C <<< 3) + (C <<< 1) + (NS1 <<< 3) - (NS2 <<< 1)
 wire signed [19:0] k_diag = (C <<< 3) + (C <<< 2) + (DG <<< 2)
                           - ((NS2 + WE2) <<< 1) - (NS2 + WE2);
 
+// round and clip
 function [DW-1:0] rnd_clip;
     input signed [19:0] x;
     input               div16;
@@ -227,11 +256,9 @@ wire [DW-1:0] v_row  = rnd_clip(k_row,  1'b1);
 wire [DW-1:0] v_col  = rnd_clip(k_col,  1'b1);
 wire [DW-1:0] v_diag = rnd_clip(k_diag, 1'b1);
 
-//------------------------------------------------------------------------------
-// Select by Bayer site (RGGB) and register the output
-//------------------------------------------------------------------------------
-wire [1:0] site = {win_row[0], win_col[0]};
-reg  [DW-1:0] r_n, g_n, b_n;
+// Bayer site select (RGGB)
+wire [1:0]   site = {win_row[0], win_col[0]};
+reg [DW-1:0] r_n, g_n, b_n;
 
 always @(*) begin
     case (site)
@@ -242,15 +269,16 @@ always @(*) begin
     endcase
 end
 
+// output register
 always @(posedge clk) begin
     if (!s_rst_n) begin
-        out_valid  <= 1'b0;
-        R_pixel    <= {DW{1'b0}};
-        G_pixel    <= {DW{1'b0}};
-        B_pixel    <= {DW{1'b0}};
+        out_valid <= 1'b0;
+        R_pixel   <= {DW{1'b0}};
+        G_pixel   <= {DW{1'b0}};
+        B_pixel   <= {DW{1'b0}};
     end
-    else begin
-        out_valid  <= win_valid;
+    else if (out_ready) begin
+        out_valid <= win_valid;
         if (win_valid) begin
             R_pixel <= r_n;
             G_pixel <= g_n;
