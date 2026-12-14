@@ -150,7 +150,7 @@ wire [7:0]  gm_r,  gm_g,  gm_b;
 // BLC
 blc U_blc (
     .clk      (clk),          .s_rst_n   (core_rst_n),
-    .img_w    (img_w),        .img_h     (img_h),
+    .img_size (size_r),
     .in_valid (src_valid),    .in_ready  (blc_in_ready), .in_data  (src_data),
     .out_valid(blc_valid),    .out_ready (bf_in_ready),  .out_data (blc_data)
 );
@@ -158,7 +158,7 @@ blc U_blc (
 // bilateral
 bilateral U_bf (
     .clk      (clk),          .s_rst_n   (core_rst_n),
-    .img_w    (img_w),        .img_h     (img_h),
+    .img_size (size_r),
     .in_valid (blc_valid),    .in_ready  (bf_in_ready),  .in_data  (blc_data),
     .out_valid(bf_valid),     .out_ready (dm_in_ready),  .out_data (bf_data),
     .lb_raddr (sram_raddr_DN), .lb_waddr (sram_waddr_DN),
