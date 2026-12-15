@@ -11,17 +11,21 @@ module line_buffer #(
 )(
     input                         clk,
     input                         we,
-    input      [ADDR_W-1:0]       addr,
+    input      [ADDR_W-1:0]       waddr,
+    input      [ADDR_W-1:0]       raddr,
     input      [LINES*DATA_W-1:0] wdata,
-    output     [LINES*DATA_W-1:0] rdata
+    output reg [LINES*DATA_W-1:0] rdata
 );
 
 reg [LINES*DATA_W-1:0] mem [0:DEPTH-1];
 
-assign rdata = mem[addr];
+always @(posedge clk ) begin
+    rdata <= mem[raddr];
+end
+
 
 always @(posedge clk) begin
-    if (we) mem[addr] <= wdata;
+    if (we) mem[waddr] <= wdata;
 end
 
 endmodule
