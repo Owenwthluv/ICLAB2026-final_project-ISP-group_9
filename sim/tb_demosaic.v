@@ -34,17 +34,17 @@ demosaic #(.MAX_W(1920)) dut (
 );
 
 // Output backpressure
+integer seed = 12345;
 always @(posedge clk) out_ready <= bp_en ? (($random(seed) & 3) != 0) : 1'b1;
 
 // Line buffer SRAM
-sram_2p_model #(.DATA_W(48), .ADDR_W(11), .DEPTH(1920)) u_lb (
-    .CLK(clk), .AA(lb_ra), .QA(lb_q), .WENB(lb_wen), .AB(lb_wa), .DB(lb_d)
+line_buffer #(.DATA_W(12), .LINES(4), .DEPTH(1920), .ADDR_W(11)) u_lb (
+    .clk(clk), .we(~lb_wen), .waddr(lb_wa), .raddr(lb_ra), .wdata(lb_d), .rdata(lb_q)
 );
 
 reg [11:0] bay  [0:MAXN-1];
 reg [35:0] gold [0:MAXN-1];
 integer W, H, N;
-integer seed = 12345;
 integer errors = 0, total = 0, frames = 0, gaps = 0;
 integer n_out, f_err;
 reg     gap_en;
