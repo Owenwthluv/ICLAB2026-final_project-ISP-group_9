@@ -27,9 +27,9 @@ always #(CYC/2) clk = ~clk;
 demosaic #(.MAX_W(1920)) dut (
     .clk(clk), .s_rst_n(s_rst_n),
     .img_size(img_size),
-    .in_valid(in_valid), .in_ready(in_ready), .pixel(pixel),
+    .in_valid(in_valid), .in_ready(in_ready), .in_sof(1'b0), .pixel(pixel),
     .lb_raddr(lb_ra), .lb_waddr(lb_wa), .lb_wdata(lb_d), .lb_wen(lb_wen), .lb_rdata(lb_q),
-    .out_ready(out_ready), .out_valid(out_valid),
+    .out_ready(out_ready), .out_valid(out_valid), .out_sof(),
     .R_pixel(r_px), .G_pixel(g_px), .B_pixel(b_px)
 );
 

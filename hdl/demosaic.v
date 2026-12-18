@@ -12,6 +12,7 @@ module demosaic #(
     // previous stage streaming pixel interface
     input               in_valid,
     output reg          in_ready,
+    input               in_sof,
     input      [DW-1:0] pixel,
 
     // line buffer interface
@@ -24,6 +25,7 @@ module demosaic #(
     // next stage streaming pixel interface
     input               out_ready,
     output reg          out_valid,
+    output              out_sof,
     output reg [DW-1:0] R_pixel,
     output reg [DW-1:0] G_pixel,
     output reg [DW-1:0] B_pixel
@@ -268,6 +270,17 @@ always @(*) begin
         default: begin r_n = v_diag; g_n = v_g; b_n = tC;     end
     endcase
 end
+
+// start of frame
+reg sof_pend;
+
+always @(posedge clk) begin
+    if (!s_rst_n)                            sof_pend <= 1'b0;
+    else if (in_valid && in_ready && in_sof) sof_pend <= 1'b1;
+    else if (out_valid && out_ready)         sof_pend <= 1'b0;
+end
+
+assign out_sof = sof_pend && out_valid;
 
 // output register
 always @(posedge clk) begin

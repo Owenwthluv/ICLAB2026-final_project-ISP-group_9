@@ -118,7 +118,7 @@ module CCM (
             valid_s2  <= valid_s1;
             out_valid <= valid_s2;
 
-            sof_s1    <= in_sof;
+            sof_s1    <= in_sof && pixel_accept;
             sof_s2    <= sof_s1;
             out_sof   <= sof_s2;
         end

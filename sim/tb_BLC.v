@@ -4,13 +4,13 @@
 module tb_BLC;
     localparam BLC_WIDTH = 12;
     localparam [1:0] S_IDLE = 2'b00, S_CORE = 2'b01,
-                     S_STALL = 2'b10, S_DONE = 2'b11;
+                     S_STALL = 2'b10;
 
     reg clk;
     initial clk = 1'b0;
     always #2.5 clk = ~clk;  // 200 MHz
 
-    reg rst_n, param_set, in_valid, out_ready;
+    reg rst_n, in_valid, out_ready;
     reg [BLC_WIDTH-1:0] pixel_in;
     reg [BLC_WIDTH-1:0] black_level_r, black_level_gr;
     reg [BLC_WIDTH-1:0] black_level_gb, black_level_b;
@@ -19,12 +19,13 @@ module tb_BLC;
     wire [BLC_WIDTH-1:0] pixel_out;
 
     BLC #(.BLC_WIDTH(BLC_WIDTH)) dut (
-        .clk(clk), .rst_n(rst_n), .param_set(param_set),
+        .clk(clk), .rst_n(rst_n),
         .in_valid(in_valid), .out_ready(out_ready),
-        .pixel_in(pixel_in), .black_level_r(black_level_r),
-        .black_level_gr(black_level_gr), .black_level_gb(black_level_gb),
-        .black_level_b(black_level_b), .img_size(img_size),
-        .in_ready(in_ready), .out_valid(out_valid), .pixel_out(pixel_out)
+        .pixel_in(pixel_in), .img_size(img_size),
+        .in_ready(in_ready), .out_valid(out_valid), .pixel_out(pixel_out),
+        .in_sof(1'b0), .out_sof(),
+        .black_level_r(black_level_r), .black_level_gr(black_level_gr),
+        .black_level_gb(black_level_gb), .black_level_b(black_level_b)
     );
 
     integer W, H, N;
@@ -109,7 +110,6 @@ module tb_BLC;
         reg [BLC_WIDTH-1:0] exp_pixel;
         begin
             @(negedge clk);
-            param_set = 1'b0;
             in_valid = offer;
             out_ready = ready;
             pixel_in = (tx_count < N) ? raw_pixel(tx_count) : 0;
@@ -180,9 +180,10 @@ module tb_BLC;
                            dut.row_cnt, dut.column_cnt);
                         $finish;
                     end
-                if (dut.all_done !== (tx_count == N-1))
+                if ((dut.finish !== (tx_count == N-1)) ||
+                    (dut.sof !== (tx_count < 3*W)))
                     begin
-                        $display("FAIL: all_done mismatch: idx=%0d N=%0d", tx_count, N);
+                        $display("FAIL: finish/sof mismatch: idx=%0d N=%0d", tx_count, N);
                         $finish;
                     end
                 tx_count = tx_count + 1;
@@ -218,12 +219,10 @@ module tb_BLC;
             cycle_count = 0;
             prev_stall = 1'b0;
             held_pixel = 0;
-            // Change all parameters across frames to verify param_set.
-            black_level_r  = 17  + id;
-            black_level_gr = 73  + id;
-            black_level_gb = 149 + id;
-            black_level_b  = 231 + id;
-            param_set = 1'b1;
+            black_level_r  = 12'd256;
+            black_level_gr = {$random} % 4096;
+            black_level_gb = {$random} % 1024;
+            black_level_b  = (frames_passed == 0) ? 12'd0 : 12'd4095;
             in_valid = 1'b0;
             out_ready = 1'b0;
             pixel_in = 0;
@@ -234,15 +233,9 @@ module tb_BLC;
                     $display("FAIL: Frame did not start cleanly: test=%0d", id);
                     $finish;
                 end
-            if (dut.row_width_reg !== H-1 || dut.column_width_reg !== W-1)
+            if (dut.row_width !== H-1 || dut.column_width !== W-1)
                 begin
                     $display("FAIL: Size decode error: code=%0d", size_code);
-                    $finish;
-                end
-            if (dut.black_r_reg !== black_level_r || dut.black_gr_reg !== black_level_gr ||
-                dut.black_gb_reg !== black_level_gb || dut.black_b_reg !== black_level_b)
-                begin
-                    $display("FAIL: Parameter latch error: test=%0d", id);
                     $finish;
                 end
             $display("START test=%0d size=%0dx%0d pixels=%0d time=%0t", id,W,H,N,$time);
@@ -257,14 +250,14 @@ module tb_BLC;
                     $finish;
                 end
             if (dut.state !== S_IDLE || dut.result_valid !== 1'b0 ||
-                dut.last_pending !== 1'b0 || dut.row_cnt !== 11'd0 || dut.column_cnt !== 11'd0)
+                dut.row_cnt !== 11'd0 || dut.column_cnt !== 11'd0)
                 begin
                     $display("FAIL: Frame cleanup error: test=%0d", test_id);
                     $finish;
                 end
             // Keep receiver ready to expose a stale or duplicate valid.
             repeat (4) step(1'b0, 1'b1);
-            if (out_valid !== 1'b0 || in_ready !== 1'b1)
+            if (out_valid !== 1'b0 || in_ready !== 1'b0 || dut.sof !== 1'b1)
                 begin
                     $display("FAIL: Idle handshake mismatch: test=%0d", test_id);
                     $finish;
@@ -275,57 +268,61 @@ module tb_BLC;
     endtask
 
     //==================================================
-    // TEST 1: penultimate output stalled while final input is accepted.
-    // A = N-2 (result_reg), B = N-1 (result).
+    // TEST 1: last input offered while the previous output is stalled.
+    // The last pixel must wait, then CORE -> IDLE on its acceptance.
     //==================================================
     task test_tail_collision;
         begin
             start_frame(1, 3'd0);
             while (tx_count < N-1) step(1'b1, 1'b1);
             if (rx_count != N-2 || dut.state !== S_CORE ||
-                pixel_out !== golden(N-2))
+                pixel_out !== golden(N-2) || out_valid !== 1'b1)
                 begin
                     $display("FAIL: TEST 1: tail setup error");
                     $finish;
                 end
             $display("TEST 1 tail collision at time=%0t", $time);
-            step(1'b1, 1'b0); // accept B, cannot send A
-            if (!accepted_in || accepted_out || dut.state !== S_STALL ||
-                dut.result_reg !== golden(N-2) || dut.result !== golden(N-1) ||
-                dut.last_pending !== 1'b1 || dut.result_valid !== 1'b1 ||
-                in_ready !== 1'b0)
+            step(1'b1, 1'b0);
+            if (accepted_in || accepted_out || dut.state !== S_STALL ||
+                pixel_out !== golden(N-2) || in_ready !== 1'b0)
                 begin
-                    $display("FAIL: TEST 1: failed to preserve A and B");
+                    $display("FAIL: TEST 1: input accepted over a stalled output");
                     $finish;
                 end
             repeat (3) begin
-                step(1'b0, 1'b0);
-                if (dut.state !== S_STALL || pixel_out !== golden(N-2))
+                step(1'b1, 1'b0);
+                if (accepted_in || dut.state !== S_STALL || pixel_out !== golden(N-2))
                     begin
                         $display("FAIL: TEST 1: penultimate data not held");
                         $finish;
                     end
             end
-            step(1'b0, 1'b1); // send A; transition to DONE
-            if (dut.state !== S_DONE || rx_count != N-1 ||
-                pixel_out !== golden(N-1) || out_valid !== 1'b1)
+            step(1'b1, 1'b1);
+            if (accepted_in || rx_count != N-1 || dut.state !== S_CORE)
                 begin
-                    $display("FAIL: TEST 1: S_STALL -> S_DONE error");
+                    $display("FAIL: TEST 1: STALL -> CORE error");
                     $finish;
                 end
-            step(1'b0, 1'b1); // send B; transition to IDLE
+            step(1'b1, 1'b1);
+            if (!accepted_in || tx_count != N || dut.state !== S_IDLE ||
+                out_valid !== 1'b1 || pixel_out !== golden(N-1))
+                begin
+                    $display("FAIL: TEST 1: CORE -> IDLE on finish error");
+                    $finish;
+                end
+            step(1'b0, 1'b1);
             finish_frame;
         end
     endtask
 
     //==================================================
-    // TEST 2: final pixel is held in S_DONE when out_ready is low.
+    // TEST 2: final pixel is held in IDLE when out_ready is low.
     //==================================================
     task test_final_stall;
         begin
             start_frame(2, 3'd0);
             while (tx_count < N) step(1'b1, 1'b1);
-            if (dut.state !== S_DONE || rx_count != N-1 ||
+            if (dut.state !== S_IDLE || rx_count != N-1 ||
                 pixel_out !== golden(N-1))
                 begin
                     $display("FAIL: TEST 2: final stall setup error");
@@ -334,7 +331,7 @@ module tb_BLC;
             $display("TEST 2 final stall at time=%0t", $time);
             repeat (5) begin
                 step(1'b0, 1'b0);
-                if (dut.state !== S_DONE || out_valid !== 1'b1 ||
+                if (dut.state !== S_IDLE || out_valid !== 1'b1 ||
                     in_ready !== 1'b0 || pixel_out !== golden(N-1) || rx_count != N-1)
                     begin
                         $display("FAIL: TEST 2: final pixel lost or changed");
@@ -352,27 +349,43 @@ module tb_BLC;
     task test_stall_no_input;
         begin
             start_frame(3, 3'd0);
-            step(1'b1, 1'b1); // first pixel enters result
-            step(1'b0, 1'b0); // result moves to result_reg, no replacement
-            if (dut.state !== S_STALL || dut.result_valid !== 1'b0 ||
-                out_valid !== 1'b1 || dut.result_reg !== golden(0))
+            step(1'b1, 1'b1);
+            if (accepted_in || dut.state !== S_CORE)
                 begin
-                    $display("FAIL: TEST 3: empty replacement slot not tracked");
+                    $display("FAIL: TEST 3: IDLE -> CORE error");
+                    $finish;
+                end
+            step(1'b1, 1'b1);
+            if (!accepted_in || tx_count != 1)
+                begin
+                    $display("FAIL: TEST 3: first pixel not accepted in CORE");
+                    $finish;
+                end
+            step(1'b0, 1'b0);
+            if (dut.state !== S_STALL || out_valid !== 1'b1 || pixel_out !== golden(0))
+                begin
+                    $display("FAIL: TEST 3: output not held in STALL");
                     $finish;
                 end
             repeat (3) step(1'b0, 1'b0);
-            step(1'b0, 1'b1); // drain result_reg
-            if (dut.state !== S_CORE || out_valid !== 1'b0 || rx_count != 1)
+            step(1'b0, 1'b1);
+            if (dut.state !== S_STALL || out_valid !== 1'b0 || rx_count != 1)
                 begin
                     $display("FAIL: TEST 3: stale valid after stall");
                     $finish;
                 end
-            repeat (4) step(1'b0, 1'b1); // no duplicated output
+            repeat (4) step(1'b0, 1'b1);
             step(1'b1, 1'b1);
-            step(1'b0, 1'b1); // normal send with no replacement
-            if (dut.result_valid !== 1'b0 || out_valid !== 1'b0)
+            if (accepted_in || dut.state !== S_CORE)
                 begin
-                    $display("FAIL: TEST 3: result_sent failed to clear valid");
+                    $display("FAIL: TEST 3: STALL -> CORE error");
+                    $finish;
+                end
+            step(1'b1, 1'b1);
+            step(1'b0, 1'b1);
+            if (dut.result_valid !== 1'b0 || out_valid !== 1'b0 || rx_count != 2)
+                begin
+                    $display("FAIL: TEST 3: valid not cleared after send");
                     $finish;
                 end
             repeat (4) step(1'b0, 1'b1);
@@ -420,7 +433,6 @@ module tb_BLC;
     //==================================================
     initial begin
         rst_n = 1'b0;
-        param_set = 1'b0;
         in_valid = 1'b0;
         out_ready = 1'b0;
         pixel_in = 0;

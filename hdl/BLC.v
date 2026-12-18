@@ -5,18 +5,22 @@ module BLC#(
     input clk,
     input rst_n,
     
-    input param_set,
-
     input in_valid,
+    input in_sof,
     input out_ready,
 
     input [BLC_WIDTH-1:0] pixel_in,
-    input [BLC_WIDTH-1:0] black_level_r, black_level_gr, black_level_gb, black_level_b,
 
     input [2:0] img_size,
 
-    output in_ready,
-    output out_valid,
+    input [BLC_WIDTH-1:0] black_level_r,
+    input [BLC_WIDTH-1:0] black_level_gr,
+    input [BLC_WIDTH-1:0] black_level_gb,
+    input [BLC_WIDTH-1:0] black_level_b,
+
+    output reg in_ready,
+    output reg out_valid,
+    output reg out_sof,
     
     output reg [BLC_WIDTH-1:0] pixel_out 
 );
@@ -25,149 +29,39 @@ module BLC#(
 //----------------------------------
 // row and column width decode
 //----------------------------------
-reg [10:0] row_width, column_width;
+wire [10:0] img_w, img_h;
+wire [10:0] row_width    = img_h - 11'd1;
+wire [10:0] column_width = img_w - 11'd1;
 
-always @(*) begin
-    case (img_size)
-    3'd0: begin
-        row_width = 11'd255;
-        column_width = 11'd255;
-    end
-    3'd1: begin
-        row_width = 11'd511;
-        column_width = 11'd511;
-    end
-    3'd2: begin
-        row_width = 11'd479;
-        column_width = 11'd639;
-    end
-    3'd3: begin
-        row_width = 11'd719;
-        column_width = 11'd1279;
-    end
-    3'd4: begin
-        row_width = 11'd1079;
-        column_width = 11'd1919;
-    end
-    default: begin
-        row_width = 11'd0;
-        column_width = 11'd0;
-    end
-    endcase
-end
-
-
-//----------------------------------
-// save all parameters
-//----------------------------------
-reg [BLC_WIDTH-1:0] black_r_reg, black_gr_reg, black_gb_reg, black_b_reg;
-reg [10:0] row_width_reg;
-reg [10:0] column_width_reg;
-
-always @(posedge clk) begin
-    if (~rst_n) begin
-        black_r_reg <= {(BLC_WIDTH){1'b0}};
-        black_gr_reg <= {(BLC_WIDTH){1'b0}};
-        black_gb_reg <= {(BLC_WIDTH){1'b0}};
-        black_b_reg <= {(BLC_WIDTH){1'b0}};
-    end
-    else if (param_set) begin
-        black_r_reg <= black_level_r;
-        black_gr_reg <= black_level_gr;
-        black_gb_reg <= black_level_gb;
-        black_b_reg <= black_level_b;
-    end
-    else begin
-        black_r_reg <= black_r_reg;
-        black_gr_reg <= black_gr_reg;
-        black_gb_reg <= black_gb_reg;
-        black_b_reg <= black_b_reg;
-    end
-end
-
-always @(posedge clk) begin
-    if (~rst_n) begin
-        row_width_reg <= 11'b0;
-        column_width_reg <= 11'b0;
-    end
-    else if (param_set) begin
-        row_width_reg <= row_width;
-        column_width_reg <= column_width;
-    end
-    else begin
-        row_width_reg <= row_width_reg;
-        column_width_reg <= column_width_reg;
-    end
-end
+img_size_dec U_img_dec (.img_code(img_size), .width(img_w), .height(img_h));
 
 
 //----------------------------------
 // BLC fsm
 //----------------------------------
-localparam  S_IDLE = 2'b00,
-            S_CORE = 2'b01,
-            S_STALL = 2'b10,
-            S_DONE = 2'b11;
+localparam  S_IDLE  = 2'b00,
+            S_CORE  = 2'b01,
+            S_STALL = 2'b10;
 
-reg [1:0] state, next_state;
+reg [1:0] state, nxt_state;
 
-wire BLC_start = in_valid & in_ready;
-wire BLC_finish = out_valid & out_ready;
+reg [10:0] row_cnt, column_cnt;
+reg sof;
+reg result_valid;
+reg activate;
+reg last_column;
 
-wire enter_stall;
+wire stall  = (~in_valid) | (out_valid & ~out_ready);
+wire finish = activate & (row_cnt == row_width) & last_column;
 
-wire all_done;
 
-reg last_pending;
-
-always @(posedge clk) begin
-    if (~rst_n)
-        last_pending <= 1'b0;
-    else if (BLC_start)
-        last_pending <= all_done;
-    else if ((state == S_DONE) && BLC_finish)
-        last_pending <= 1'b0;
-    else 
-        last_pending <= last_pending;
-end
 
 always @(*) begin
     case (state)
-    S_IDLE: begin
-        if (BLC_start && all_done)
-            next_state = S_DONE;
-        else if (BLC_start)
-            next_state = S_CORE;
-        else
-            next_state = S_IDLE;
-    end
-
-    S_CORE: begin
-        if (enter_stall)
-            next_state = S_STALL;
-        else if (BLC_start && all_done)
-            next_state = S_DONE;
-        else
-            next_state = S_CORE;
-    end
-
-    S_STALL: begin
-        if (BLC_finish) begin
-            if (last_pending)
-                next_state = S_DONE;
-            else
-                next_state = S_CORE;
-        end
-        else
-            next_state = S_STALL;
-    end
-    S_DONE: begin
-        if (BLC_finish)
-            next_state = S_IDLE;
-        else
-            next_state = S_DONE; 
-    end
-    default: next_state = S_IDLE;
+        S_IDLE:  begin nxt_state =  in_valid ? S_CORE : S_IDLE;                      end
+        S_CORE:  begin nxt_state =  finish   ? S_IDLE : stall   ?  S_STALL : S_CORE; end
+        S_STALL: begin nxt_state =  !stall   ? S_CORE : S_STALL;                     end
+        default: begin nxt_state =  S_IDLE;                                          end
     endcase
 end
 
@@ -175,31 +69,53 @@ always @(posedge clk) begin
     if (~rst_n)
         state <= S_IDLE;
     else
-        state <= next_state;
+        state <= nxt_state;
+end
+
+always @(*) begin
+    activate  = 1'b0;
+    in_ready  = 1'b0;
+    out_valid = 1'b0;
+    last_column = 1'b0;
+    case (state)    
+        S_IDLE:  begin  activate = 1'b0   ; in_ready = 1'b0                      ; out_valid = result_valid;                                                end
+        S_CORE:  begin  activate = ~stall ; in_ready = !result_valid | out_ready ; out_valid = result_valid;   last_column = (column_cnt == column_width);  end
+        S_STALL: begin  activate = 1'b0   ; in_ready = 1'b0                      ; out_valid = result_valid;                                                end
+        default: ;
+    endcase 
+end
+
+
+//----------------------------------
+// start of frame
+//----------------------------------
+always @(posedge clk) begin
+    if (~rst_n)
+        sof <= 1'b1;
+    else if (state == S_IDLE)
+        sof <= 1'b1;
+    else if (sof & activate & (row_cnt == 11'd2) & last_column)
+        sof <= 1'b0;
+    else
+        sof <= sof;
 end
 
 
 //----------------------------------
 // row and column counter
 //----------------------------------
-reg [10:0] row_cnt, column_cnt;
-
-wire first_window = (row_cnt < 2'd3) & ((row_cnt != 2'd2) | (column_cnt < column_width_reg));
-
-wire last_row = first_window ? (row_cnt == 2'd2) : (row_cnt == row_width_reg);
-wire last_column = (column_cnt == column_width_reg);
-
-wire row_cnt_en = first_window ? (BLC_start) : (last_column & BLC_start);
-wire col_cnt_en = first_window ? (BLC_start & last_row) : (BLC_start); 
+wire row_wrap = sof ? ((row_cnt == 11'd2) & ~last_column) : (row_cnt == row_width);
+wire row_cnt_en = sof ? (activate) : (last_column & activate);
+wire col_cnt_en = sof ? (activate & (row_cnt == 11'd2)) : (activate);
 
 always @(posedge clk) begin
     if (~rst_n)
         row_cnt <= 11'b0;
     else if (~row_cnt_en)
         row_cnt <= row_cnt;
-    else if (last_row)
+    else if (row_wrap)
         row_cnt <= 11'b0;
-    else 
+    else
         row_cnt <= row_cnt + 1'b1;
 end
 
@@ -224,73 +140,49 @@ reg [BLC_WIDTH-1:0] black_level;
 
 always @(*) begin
     case (pixel_type)
-    2'b00: black_level = black_r_reg;
-    2'b01: black_level = black_gr_reg;
-    2'b10: black_level = black_gb_reg;
-    2'b11: black_level = black_b_reg;
+    2'b00: black_level = black_level_r;
+    2'b01: black_level = black_level_gr;
+    2'b10: black_level = black_level_gb;
+    2'b11: black_level = black_level_b;
     default: black_level = {(BLC_WIDTH){1'b0}};
     endcase
 end
 
 wire zero_en = (black_level < pixel_in);
 
-reg [BLC_WIDTH-1:0] result, result_reg;
-
 always @(posedge clk) begin
     if (~rst_n)
-        result <= {(BLC_WIDTH){1'b0}};
+        pixel_out <= {(BLC_WIDTH){1'b0}};
     else begin
-        case ({zero_en, BLC_start})
-        2'b01: result <= {(BLC_WIDTH){1'b0}};
-        2'b11: result <= pixel_in - black_level;
-        default: result <= result;
+        case ({zero_en, activate})
+        2'b01: pixel_out <= {(BLC_WIDTH){1'b0}};
+        2'b11: pixel_out <= pixel_in - black_level;
+        default: pixel_out <= pixel_out;
         endcase
     end
 end
 
-assign enter_stall = (state == S_CORE) & out_valid & (~out_ready);
-
 always @(posedge clk) begin
     if (~rst_n)
-        result_reg <= {(BLC_WIDTH){1'b0}};
-    else if (enter_stall)
-        result_reg <= result;
+        out_sof <= 1'b0;
+    else if (activate)
+        out_sof <= in_sof;
+    else
+        out_sof <= out_sof;
 end
-
-reg result_valid;
-
-wire result_sent = BLC_finish & ((state == S_CORE) | (state == S_DONE));
 
 always @(posedge clk) begin
     if (~rst_n)
         result_valid <= 1'b0;
-    else begin
-        case ({result_sent, BLC_start, enter_stall})
-        3'b001: result_valid <= 1'b0;
-        3'b010: result_valid <= 1'b1;
-        3'b011: result_valid <= 1'b1;
-        3'b100: result_valid <= 1'b0;
-        3'b110: result_valid <= 1'b1;
-        default: result_valid <= result_valid;
-        endcase
-    end
-end
-
-always @(*) begin
-    if (state == S_STALL)
-        pixel_out = result_reg;
+    else if (activate)
+        result_valid <= 1'b1;
+    else if (out_ready)
+        result_valid <= 1'b0;
     else
-        pixel_out = result;
+        result_valid <= result_valid;
 end
 
-assign all_done = last_column & last_row;
 
-
-//----------------------------------
-// in_ready and out_valid
-//----------------------------------
-assign in_ready = (state == S_IDLE) | (state == S_CORE);
-assign out_valid = (state == S_STALL) | result_valid;
 
 endmodule
 
